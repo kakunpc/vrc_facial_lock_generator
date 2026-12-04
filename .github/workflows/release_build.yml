@@ -8,6 +8,8 @@ jobs:
   activation:
     name: ReleaseBuild
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v2
 
@@ -53,7 +55,4 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v1
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        with:
-          files: |
-            output/*
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
