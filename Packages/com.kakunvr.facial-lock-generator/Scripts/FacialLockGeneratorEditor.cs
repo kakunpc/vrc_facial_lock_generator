@@ -22,14 +22,95 @@ namespace kakunvr.FacialLockGenerator.Scripts
 {
     public sealed class FacialLockGeneratorEditor : EditorWindow
     {
-        private static string CreatePath = "Assets/kakunvr/FacialLockGenerator/Generated";
-        private GameObject selectedGameObject;
-
-        private Vector2 _scrollPosition = Vector2.zero;
-        private List<FacialData> _facialList = new List<FacialData>();
-        private ReorderableList _reorderableList;
         private const string AfkParamName = "AFK";
         private const string FacialLockIdParamName = "FacialLockId";
+        private static readonly string CreatePath = "Assets/kakunvr/FacialLockGenerator/Generated";
+        private readonly List<FacialData> _facialList = new();
+        private ReorderableList _reorderableList;
+
+        private Vector2 _scrollPosition = Vector2.zero;
+        private GameObject selectedGameObject;
+
+        private void OnGUI()
+        {
+            GUILayout.Label("設定");
+
+            EditorGUI.BeginDisabledGroup(true);
+            EditorGUILayout.ObjectField("ターゲット", selectedGameObject, typeof(GameObject), true);
+            EditorGUI.EndDisabledGroup();
+
+            GUILayout.Space(30);
+
+            if (GUILayout.Button("以前のデータを反映"))
+            {
+                var filePath =
+                    EditorUtility.OpenFilePanelWithFilters("以前のデータを反映", CreatePath, new[] { "faciallist", "asset" });
+                if (!string.IsNullOrWhiteSpace(filePath))
+                {
+                    // Assets までのパスを削除
+                    var assetPath = filePath.Substring(filePath.IndexOf("Assets", StringComparison.Ordinal));
+                    var facialData = (FacialList)AssetDatabase.LoadAssetAtPath(assetPath, typeof(FacialList));
+                    foreach (var data in facialData.FacialData)
+                    {
+                        // Targetを設定する
+                        foreach (var blendShapeData in data.BlendShapeData)
+                        {
+                            var target = selectedGameObject.transform.Find(blendShapeData.TargetObjectName);
+                            if (target == null)
+                            {
+                                Debug.LogWarning($"{blendShapeData.TargetObjectName}が見つかりません");
+                                continue;
+                            }
+
+                            blendShapeData.Target = target.GetComponent<SkinnedMeshRenderer>();
+                        }
+
+                        _facialList.Add(data);
+                    }
+                }
+            }
+
+            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
+            _reorderableList.DoLayoutList();
+            EditorGUILayout.EndScrollView();
+
+            GUILayout.FlexibleSpace();
+
+            var isOk = true;
+            var errorMessage = "";
+            if (_facialList.Count <= 0)
+            {
+                isOk = false;
+                errorMessage = "表情データがありません";
+            }
+            else
+            {
+                foreach (var facialData in _facialList)
+                    if (string.IsNullOrEmpty(facialData.Name))
+                    {
+                        isOk = false;
+                        errorMessage = "表情名が空です";
+                        break;
+                    }
+            }
+
+            if (!string.IsNullOrEmpty(errorMessage))
+            {
+                GUILayout.BeginHorizontal("box");
+                var errorIcon = EditorGUIUtility.IconContent("console.erroricon").image;
+                EditorGUILayout.LabelField(new GUIContent(errorIcon), GUILayout.Height(errorIcon.height),
+                    GUILayout.Width(errorIcon.width));
+                GUILayout.Label(errorMessage);
+                GUILayout.EndHorizontal();
+            }
+
+            EditorGUI.BeginDisabledGroup(!isOk);
+            if (GUILayout.Button("作成"))
+                if (EditorUtility.DisplayDialog("確認", "表情データを作成します。よろしいですか？", "作成する", "やっぱりやめる"))
+                    EditorCoroutineUtility.StartCoroutine(CreateFacialSettings(), this);
+
+            EditorGUI.EndDisabledGroup();
+        }
 
         [MenuItem("GameObject/kakunvr/Setup FacialLockGenerator", false, 0)]
         public static void Create()
@@ -39,10 +120,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
             {
                 var avatarDescriptor = gameObject.GetComponent<VRCAvatarDescriptor>();
 
-                if (avatarDescriptor == null)
-                {
-                    throw new EditorException("VRCAvatarDescriptorが見つかりません");
-                }
+                if (avatarDescriptor == null) throw new EditorException("VRCAvatarDescriptorが見つかりません");
 
                 CreateWindow(gameObject);
             }
@@ -91,10 +169,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                     r.x = rect.x + rect.width;
                     r.width = 50;
                     r.height = EditorGUIUtility.singleLineHeight * 2;
-                    if (GUI.Button(r, "Edit"))
-                    {
-                        EditBlendShape(e);
-                    }
+                    if (GUI.Button(r, "Edit")) EditBlendShape(e);
                 },
                 onAddDropdownCallback = OnAddDropdownCallback,
                 elementHeight = EditorGUIUtility.singleLineHeight * 2
@@ -115,7 +190,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 Add(f);
                 EditBlendShape(f);
             });
-            
+
             menu.AddItem(new GUIContent(".animで追加"), false, () =>
             {
                 var path = EditorUtility.OpenFilePanelWithFilters("追加する.animを選択", Application.dataPath,
@@ -129,8 +204,9 @@ namespace kakunvr.FacialLockGenerator.Scripts
                     var curves = AnimationUtility.GetCurveBindings(clip);
                     foreach (var binding in curves)
                     {
-                        AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, binding);
-                        var animT = selectedGameObject.transform.Find(binding.path)?.GetComponent<SkinnedMeshRenderer>();
+                        var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                        var animT = selectedGameObject.transform.Find(binding.path)
+                            ?.GetComponent<SkinnedMeshRenderer>();
                         if (animT == null) continue;
 
                         blendShapeData.Add(new BlendShapeData
@@ -147,15 +223,15 @@ namespace kakunvr.FacialLockGenerator.Scripts
                     EditBlendShape(facialData);
                 }
             });
-            
-            menu.AddItem(new GUIContent(".animで追加（複数）"), false , () =>
+
+            menu.AddItem(new GUIContent(".animで追加（複数）"), false, () =>
             {
                 var dir = EditorUtility.OpenFolderPanel("追加する.animを選択", Application.dataPath, "");
                 if (!string.IsNullOrWhiteSpace(dir))
                 {
                     // 格納されてるフォルダごとにメニューを分ける？
                     var isFolder = EditorUtility.DisplayDialog("確認", "フォルダごとにメニューを作成しますか？", "作る", "作らない");
-                    
+
                     // .animのみを取得
                     var files = Directory.GetFiles(dir, "*.anim", SearchOption.AllDirectories);
                     foreach (var path in files)
@@ -167,7 +243,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                         var curves = AnimationUtility.GetCurveBindings(clip);
                         foreach (var binding in curves)
                         {
-                            AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, binding);
+                            var curve = AnimationUtility.GetEditorCurve(clip, binding);
                             var animT = selectedGameObject.transform.Find(binding.path)
                                 ?.GetComponent<SkinnedMeshRenderer>();
                             if (animT == null) continue;
@@ -179,7 +255,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                                 Value = Mathf.RoundToInt(curve[curve.length - 1].value)
                             });
                         }
-                        
+
                         if (isFolder)
                         {
                             // ファイルが有るフォルダ名を取得
@@ -193,7 +269,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                     }
                 }
             });
-            
+
             menu.DropDown(buttonRect);
         }
 
@@ -205,91 +281,6 @@ namespace kakunvr.FacialLockGenerator.Scripts
         public void Add(FacialData facialList)
         {
             _facialList.Add(facialList);
-        }
-
-        private void OnGUI()
-        {
-            GUILayout.Label("設定");
-
-            EditorGUI.BeginDisabledGroup(true);
-            EditorGUILayout.ObjectField("ターゲット", selectedGameObject, typeof(GameObject), true);
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.Space(30);
-
-            if (GUILayout.Button("以前のデータを反映"))
-            {
-                var filePath = EditorUtility.OpenFilePanelWithFilters("以前のデータを反映", CreatePath, new[] {"faciallist","asset"});
-                if (!string.IsNullOrWhiteSpace(filePath))
-                {
-                    // Assets までのパスを削除
-                    var assetPath = filePath.Substring(filePath.IndexOf("Assets", StringComparison.Ordinal));
-                    var facialData = (FacialList)AssetDatabase.LoadAssetAtPath(assetPath, typeof(FacialList));
-                    foreach (var data in facialData.FacialData)
-                    {
-                        // Targetを設定する
-                        foreach (var blendShapeData in data.BlendShapeData)
-                        {
-                            var target = selectedGameObject.transform.Find(blendShapeData.TargetObjectName);
-                            if (target == null)
-                            {
-                                Debug.LogWarning($"{blendShapeData.TargetObjectName}が見つかりません");
-                                continue;
-                            }
-
-                            blendShapeData.Target = target.GetComponent<SkinnedMeshRenderer>();
-                        }
-                        _facialList.Add(data);
-                    }
-                }
-            }
-
-            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
-            _reorderableList.DoLayoutList();
-            EditorGUILayout.EndScrollView();
-
-            GUILayout.FlexibleSpace();
-
-            var isOk = true;
-            string errorMessage = "";
-            if (_facialList.Count <= 0)
-            {
-                isOk = false;
-                errorMessage = "表情データがありません";
-            }
-            else
-            {
-                foreach (var facialData in _facialList)
-                {
-                    if (string.IsNullOrEmpty(facialData.Name))
-                    {
-                        isOk = false;
-                        errorMessage = "表情名が空です";
-                        break;
-                    }
-                }
-            }
-
-            if (!string.IsNullOrEmpty(errorMessage))
-            {
-                GUILayout.BeginHorizontal("box");
-                var errorIcon = EditorGUIUtility.IconContent("console.erroricon").image;
-                EditorGUILayout.LabelField(new GUIContent(errorIcon), GUILayout.Height(errorIcon.height),
-                    GUILayout.Width(errorIcon.width));
-                GUILayout.Label(errorMessage);
-                GUILayout.EndHorizontal();
-            }
-
-            EditorGUI.BeginDisabledGroup(!isOk);
-            if (GUILayout.Button("作成"))
-            {
-                if (EditorUtility.DisplayDialog("確認", $"表情データを作成します。よろしいですか？", "作成する", "やっぱりやめる"))
-                {
-                    EditorCoroutineUtility.StartCoroutine(CreateFacialSettings(), this);
-                }
-            }
-
-            EditorGUI.EndDisabledGroup();
         }
 
         private void ApplyBlendShape(List<BlendShapeData> blendShapeDatas)
@@ -313,7 +304,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
 
             // サムネイルの作成
             yield return EditorCoroutineUtility.StartCoroutine(CreateThumbnail(dirPath), this);
-            
+
             // アニメーションファイルの作成
             CreateAnimationClip(dirPath);
 
@@ -330,13 +321,12 @@ namespace kakunvr.FacialLockGenerator.Scripts
             var facialList = CreateOrLoadScriptableObject<FacialList>(Path.Combine(dirPath, "faciallist.asset"));
             // 保存する前にTargetを名前に変換する
             foreach (var facialData in _facialList)
+            foreach (var blendShapeData in facialData.BlendShapeData)
             {
-                foreach (var blendShapeData in facialData.BlendShapeData)
-                {
-                    blendShapeData.TargetObjectName = blendShapeData.Target.name;
-                    blendShapeData.Target = null;
-                }
+                blendShapeData.TargetObjectName = blendShapeData.Target.name;
+                blendShapeData.Target = null;
             }
+
             facialList.FacialData = _facialList;
             EditorUtility.SetDirty(facialList);
             AssetDatabase.SaveAssets();
@@ -350,7 +340,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
         {
             var thumbnailPath = Path.Combine(dirPath, "thumbnail");
             Directory.CreateDirectory(thumbnailPath);
-            GameObject tempCamera = new GameObject("tempCamera");
+            var tempCamera = new GameObject("tempCamera");
 
             // 元々の表情を保存しておく
             var originalBlendShapeData = new List<BlendShapeData>();
@@ -358,17 +348,15 @@ namespace kakunvr.FacialLockGenerator.Scripts
             foreach (var skinnedMeshRenderer in skinMeshRenderers)
             {
                 // ここがnullになってる時がある？
-                if(skinnedMeshRenderer.sharedMesh == null) continue;
-                
-                for (int i = 0; i < skinnedMeshRenderer.sharedMesh.blendShapeCount; i++)
-                {
-                    originalBlendShapeData.Add(new BlendShapeData()
+                if (skinnedMeshRenderer.sharedMesh == null) continue;
+
+                for (var i = 0; i < skinnedMeshRenderer.sharedMesh.blendShapeCount; i++)
+                    originalBlendShapeData.Add(new BlendShapeData
                     {
                         Target = skinnedMeshRenderer,
                         Name = skinnedMeshRenderer.sharedMesh.GetBlendShapeName(i),
                         Value = (int)skinnedMeshRenderer.GetBlendShapeWeight(i)
                     });
-                }
             }
 
             try
@@ -405,9 +393,9 @@ namespace kakunvr.FacialLockGenerator.Scripts
                     ApplyBlendShape(facialData.BlendShapeData);
 
                     cam.Render();
-                    
+
                     yield return new EditorWaitForSeconds(0.01f);
-                    
+
                     var tempRt = RenderTexture.GetTemporary(width, height);
 
                     Graphics.Blit(cam.targetTexture, tempRt);
@@ -434,7 +422,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                     var importer = AssetImporter.GetAtPath(fileName) as TextureImporter;
                     if (importer != null) importer.alphaIsTransparency = true;
                 }
-                
+
                 // 最後にNoneを作成する
                 {
                     // Reset
@@ -488,17 +476,15 @@ namespace kakunvr.FacialLockGenerator.Scripts
             var skinMeshRenderers = selectedGameObject.GetComponentsInChildren<SkinnedMeshRenderer>();
             foreach (var skinnedMeshRenderer in skinMeshRenderers)
             {
-                if(skinnedMeshRenderer.sharedMesh == null) continue;
+                if (skinnedMeshRenderer.sharedMesh == null) continue;
 
-                for (int i = 0; i < skinnedMeshRenderer.sharedMesh.blendShapeCount; i++)
-                {
-                    originalBlendShapeData.Add(new BlendShapeData()
+                for (var i = 0; i < skinnedMeshRenderer.sharedMesh.blendShapeCount; i++)
+                    originalBlendShapeData.Add(new BlendShapeData
                     {
                         Target = skinnedMeshRenderer,
                         Name = skinnedMeshRenderer.sharedMesh.GetBlendShapeName(i),
                         Value = (int)skinnedMeshRenderer.GetBlendShapeWeight(i)
                     });
-                }
             }
 
             for (var i = 0; i < _facialList.Count; ++i)
@@ -509,8 +495,8 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 foreach (var blendShapeData in facialData.BlendShapeData)
                 {
                     var curve = AnimationCurve.Constant(0, 0, blendShapeData.Value);
-                    var gameObjectPath = GetFullPath(blendShapeData.Target.transform)
-                        .Substring((selectedGameObject.name + "/").Length);
+                    var gameObjectPath = AnimationUtility.CalculateTransformPath(
+                        blendShapeData.Target.transform, selectedGameObject.transform);
                     clip.SetCurve(gameObjectPath, typeof(SkinnedMeshRenderer),
                         "blendShape." + blendShapeData.Name, curve);
                 }
@@ -524,19 +510,17 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 var clip = new AnimationClip();
                 clip.ClearCurves();
                 foreach (var facialData in _facialList)
+                foreach (var blendShapeData in facialData.BlendShapeData)
                 {
-                    foreach (var blendShapeData in facialData.BlendShapeData)
-                    {
-                        var original = originalBlendShapeData.Find(x =>
-                            x.Target == blendShapeData.Target && x.Name == blendShapeData.Name);
-                        // ない場合は無視
-                        if (original == null) continue;
-                        var curve = AnimationCurve.Constant(0, 0, original.Value);
-                        var gameObjectPath = GetFullPath(blendShapeData.Target.transform)
-                            .Substring((selectedGameObject.name + "/").Length);
-                        clip.SetCurve(gameObjectPath, typeof(SkinnedMeshRenderer),
-                            "blendShape." + blendShapeData.Name, curve);
-                    }
+                    var original = originalBlendShapeData.Find(x =>
+                        x.Target == blendShapeData.Target && x.Name == blendShapeData.Name);
+                    // ない場合は無視
+                    if (original == null) continue;
+                    var curve = AnimationCurve.Constant(0, 0, original.Value);
+                    var gameObjectPath = AnimationUtility.CalculateTransformPath(
+                        blendShapeData.Target.transform, selectedGameObject.transform);
+                    clip.SetCurve(gameObjectPath, typeof(SkinnedMeshRenderer),
+                        "blendShape." + blendShapeData.Name, curve);
                 }
 
                 AssetDatabase.CreateAsset(clip, Path.Combine(animationPath, "_reset.anim"));
@@ -551,9 +535,10 @@ namespace kakunvr.FacialLockGenerator.Scripts
         {
             var animatorPath = Path.Combine(dirPath, "animator");
             Directory.CreateDirectory(animatorPath);
-            
-            var animatorController = AnimatorController.CreateAnimatorControllerAtPath(Path.Combine(animatorPath, "animation.controller"));
-            
+
+            var animatorController =
+                AnimatorController.CreateAnimatorControllerAtPath(Path.Combine(animatorPath, "animation.controller"));
+
             // Reset
             var resetLayer = new AnimatorControllerLayer
             {
@@ -565,9 +550,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
             resetLayer.stateMachine.name = resetLayer.name;
             resetLayer.stateMachine.hideFlags = HideFlags.HideInHierarchy;
             if (AssetDatabase.GetAssetPath(animatorController) != "")
-            {
                 AssetDatabase.AddObjectToAsset(resetLayer.stateMachine, AssetDatabase.GetAssetPath(animatorController));
-            }
             animatorController.AddLayer(resetLayer);
 
             // Reset用のステート
@@ -626,11 +609,9 @@ namespace kakunvr.FacialLockGenerator.Scripts
             layer.stateMachine.hideFlags = HideFlags.HideInHierarchy;
 
             if (AssetDatabase.GetAssetPath(animatorController) != "")
-            {
                 AssetDatabase.AddObjectToAsset(layer.stateMachine, AssetDatabase.GetAssetPath(animatorController));
-            }
             animatorController.AddLayer(layer);
-            
+
             // baseを削除
             animatorController.RemoveLayer(0);
 
@@ -638,7 +619,8 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 layer.stateMachine.MakeUniqueStateName("NoneState"), new Vector3(0, 200, 0));
 
             defaultState.writeDefaultValues = false;
-            defaultState.motion = AssetDatabase.LoadAssetAtPath<AnimationClip>(Path.Combine(dirPath, "animation", "_none.anim"));
+            defaultState.motion =
+                AssetDatabase.LoadAssetAtPath<AnimationClip>(Path.Combine(dirPath, "animation", "_none.anim"));
             var defaultVrcAnimatorTrackingControl = defaultState.AddStateMachineBehaviour<VRCAnimatorTrackingControl>();
             defaultVrcAnimatorTrackingControl.trackingHead = VRC_AnimatorTrackingControl.TrackingType.NoChange;
             defaultVrcAnimatorTrackingControl.trackingLeftHand = VRC_AnimatorTrackingControl.TrackingType.NoChange;
@@ -664,12 +646,12 @@ namespace kakunvr.FacialLockGenerator.Scripts
             p2.duration = 0.1f;
             // p2.offset = 0f;
             // p2.exitTime = 0f;
-            
+
             layer.stateMachine.defaultState = defaultState;
             layer.stateMachine.anyStatePosition = new Vector3(0, 400, 0);
             animatorController.AddParameter(new AnimatorControllerParameter
                 { name = "AFK", type = AnimatorControllerParameterType.Bool, defaultFloat = 0 });
-            
+
             animatorController.AddParameter(new AnimatorControllerParameter
                 { name = "FacialLockId", type = AnimatorControllerParameterType.Int, defaultFloat = 0 });
 
@@ -691,7 +673,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 transition.duration = 0.1f;
                 // transition.offset = 0f;
                 // transition.exitTime = 0f;
-                
+
                 var trackingControl = state.AddStateMachineBehaviour<VRCAnimatorTrackingControl>();
                 trackingControl.trackingHead = VRC_AnimatorTrackingControl.TrackingType.NoChange;
                 trackingControl.trackingLeftHand = VRC_AnimatorTrackingControl.TrackingType.NoChange;
@@ -704,8 +686,8 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 trackingControl.trackingEyes = VRC_AnimatorTrackingControl.TrackingType.Animation;
                 trackingControl.trackingMouth = VRC_AnimatorTrackingControl.TrackingType.Tracking;
                 EditorUtility.SetDirty(state);
-                
             }
+
             EditorUtility.SetDirty(defaultState);
             EditorUtility.SetDirty(animatorController);
 
@@ -716,27 +698,28 @@ namespace kakunvr.FacialLockGenerator.Scripts
         {
             var menuPath = Path.Combine(dirPath, "menu");
             Directory.CreateDirectory(menuPath);
-            
+
             // メニューを作る
-            var menuAsset = CreateOrLoadScriptableObject<VRCExpressionsMenu>(Path.Combine(menuPath, "faciallocker.asset"));
+            var menuAsset =
+                CreateOrLoadScriptableObject<VRCExpressionsMenu>(Path.Combine(menuPath, "faciallocker.asset"));
             var firstMenu = menuAsset;
-            
+
             // 初期化用のものを登録する
-            menuAsset.controls.Add(new VRCExpressionsMenu.Control()
+            menuAsset.controls.Add(new VRCExpressionsMenu.Control
             {
                 name = "_Default",
                 icon = AssetDatabase.LoadAssetAtPath<Texture2D>(Path.Combine(dirPath, "thumbnail", "_DefaultFace.png")),
                 type = VRCExpressionsMenu.Control.ControlType.Toggle,
-                parameter = new VRCExpressionsMenu.Control.Parameter()
+                parameter = new VRCExpressionsMenu.Control.Parameter
                 {
                     name = FacialLockIdParamName
                 },
                 value = 0
             });
-            
+
             // 各フォルダ用のメニューを作る
             var menuDic = new Dictionary<string, VRCExpressionsMenu>();
-            var folders = _facialList.Where(x=> !string.IsNullOrEmpty(x.Folder)).Select(x => x.Folder).Distinct();
+            var folders = _facialList.Where(x => !string.IsNullOrEmpty(x.Folder)).Select(x => x.Folder).Distinct();
             menuDic.Add(string.Empty, menuAsset);
             foreach (var folder in folders)
             {
@@ -752,7 +735,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
             {
                 if (string.IsNullOrEmpty(menu.Key)) continue;
                 menuAsset = AddMenuItem(menuAsset,
-                    new VRCExpressionsMenu.Control()
+                    new VRCExpressionsMenu.Control
                     {
                         name = menu.Key,
                         type = VRCExpressionsMenu.Control.ControlType.SubMenu,
@@ -769,13 +752,13 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 var addedMenu = menuDic[facialData.Folder];
 
                 addedMenu = AddMenuItem(addedMenu,
-                    new VRCExpressionsMenu.Control()
+                    new VRCExpressionsMenu.Control
                     {
                         name = facialData.Name,
                         icon = AssetDatabase.LoadAssetAtPath<Texture2D>(Path.Combine(dirPath, "thumbnail",
                             $"facial_{i}.png")),
                         type = VRCExpressionsMenu.Control.ControlType.Toggle,
-                        parameter = new VRCExpressionsMenu.Control.Parameter()
+                        parameter = new VRCExpressionsMenu.Control.Parameter
                         {
                             name = FacialLockIdParamName
                         },
@@ -786,10 +769,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 menuDic[facialData.Folder] = addedMenu;
             }
 
-            foreach (var menu in menuDic)
-            {
-                EditorUtility.SetDirty(menu.Value);
-            }
+            foreach (var menu in menuDic) EditorUtility.SetDirty(menu.Value);
 
             EditorUtility.SetDirty(menuAsset);
 
@@ -805,7 +785,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 subMenu = firstMenu
             });
             EditorUtility.SetDirty(menuRootAsset);
-            
+
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
         }
@@ -820,7 +800,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
             modularAvatar.transform.localRotation = Quaternion.identity;
 
             var facialLocker = modularAvatar.AddComponent<ModularAvatarParameters>();
-            facialLocker.parameters.Add(new ParameterConfig()
+            facialLocker.parameters.Add(new ParameterConfig
             {
                 defaultValue = 0,
                 nameOrPrefix = FacialLockIdParamName,
@@ -852,13 +832,12 @@ namespace kakunvr.FacialLockGenerator.Scripts
             prefabObject.transform.localPosition = Vector3.zero;
             prefabObject.transform.localScale = Vector3.one;
             prefabObject.transform.localRotation = Quaternion.identity;
-            
+
             Selection.activeGameObject = prefabObject;
         }
 
 
-
-        VRCExpressionsMenu AddMenuItem(VRCExpressionsMenu menu,
+        private VRCExpressionsMenu AddMenuItem(VRCExpressionsMenu menu,
             VRCExpressionsMenu.Control control,
             string menuPath)
         {
@@ -878,7 +857,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 }
 
                 // Nextのアイテムを追加
-                menu.controls.Add(new VRCExpressionsMenu.Control()
+                menu.controls.Add(new VRCExpressionsMenu.Control
                 {
                     name = "Next",
                     icon = null,
@@ -894,19 +873,6 @@ namespace kakunvr.FacialLockGenerator.Scripts
             return menu;
         }
 
-        private static string GetFullPath(Transform t)
-        {
-            var path = t.name;
-            var parent = t.parent;
-            while (parent)
-            {
-                path = $"{parent.name}/{path}";
-                parent = parent.parent;
-            }
-
-            return path;
-        }
-        
         private T CreateOrLoadScriptableObject<T>(string path) where T : ScriptableObject
         {
             var resultAsset = AssetDatabase.LoadAssetAtPath<T>(path);
@@ -938,57 +904,11 @@ namespace kakunvr.FacialLockGenerator.Scripts
         };
 
 
-        private Dictionary<string, bool> _facialList = new Dictionary<string, bool>();
+        private readonly Dictionary<string, bool> _facialList = new();
 
         private Vector2 _scrollPosition = Vector2.zero;
         private FacialLockGeneratorEditor FacialLockGeneratorEditor;
         private GameObject target;
-
-        public static void Show(FacialLockGeneratorEditor editor, GameObject target)
-        {
-            var window = CreateInstance<AddAnimationClipWindow>();
-            window.Initialize(editor, target);
-            window.titleContent.text = "AddAnimationClipWindow";
-            window.ShowAuxWindow();
-        }
-
-        private void Initialize(FacialLockGeneratorEditor editor, GameObject t)
-        {
-            FacialLockGeneratorEditor = editor;
-            target = t;
-
-            // FXレイヤーに保存されているアニメーションクリップを取得
-            var avatarDescriptor = target.GetComponent<VRCAvatarDescriptor>();
-            var fxAnimationLayer =
-                avatarDescriptor.baseAnimationLayers.First(x => x.type == VRCAvatarDescriptor.AnimLayerType.FX);
-
-            if (fxAnimationLayer.isDefault) return;
-
-            if (fxAnimationLayer.animatorController != null)
-            {
-                foreach (var clip in fxAnimationLayer.animatorController.animationClips)
-                {
-                    var path = AssetDatabase.GetAssetPath(clip);
-
-                    bool isDefault = false;
-                    foreach (var df in _defaultFacialList)
-                    {
-                        if (Path.GetFileNameWithoutExtension(path)
-                                .Replace("_", "")
-                                .Replace("-", "")
-                                .Replace(" ", "")
-                                .ToUpper()
-                                .IndexOf(df.ToUpper(), StringComparison.Ordinal) != -1)
-                        {
-                            isDefault = true;
-                            break;
-                        }
-                    }
-
-                    _facialList[path] = isDefault;
-                }
-            }
-        }
 
         private void OnGUI()
         {
@@ -1030,7 +950,7 @@ namespace kakunvr.FacialLockGenerator.Scripts
 
                     foreach (var binding in curves)
                     {
-                        AnimationCurve curve = AnimationUtility.GetEditorCurve(clip, binding);
+                        var curve = AnimationUtility.GetEditorCurve(clip, binding);
                         var animT = target.transform.Find(binding.path)?.GetComponent<SkinnedMeshRenderer>();
                         if (animT == null) continue;
 
@@ -1053,28 +973,121 @@ namespace kakunvr.FacialLockGenerator.Scripts
                 Close();
             }
         }
+
+        public static void Show(FacialLockGeneratorEditor editor, GameObject target)
+        {
+            var window = CreateInstance<AddAnimationClipWindow>();
+            window.Initialize(editor, target);
+            window.titleContent.text = "AddAnimationClipWindow";
+            window.ShowAuxWindow();
+        }
+
+        private void Initialize(FacialLockGeneratorEditor editor, GameObject t)
+        {
+            FacialLockGeneratorEditor = editor;
+            target = t;
+
+            // FXレイヤーに保存されているアニメーションクリップを取得
+            var avatarDescriptor = target.GetComponent<VRCAvatarDescriptor>();
+            var fxAnimationLayer =
+                avatarDescriptor.baseAnimationLayers.First(x => x.type == VRCAvatarDescriptor.AnimLayerType.FX);
+
+            if (fxAnimationLayer.isDefault) return;
+
+            if (fxAnimationLayer.animatorController != null)
+                foreach (var clip in fxAnimationLayer.animatorController.animationClips)
+                {
+                    var path = AssetDatabase.GetAssetPath(clip);
+
+                    var isDefault = false;
+                    foreach (var df in _defaultFacialList)
+                        if (Path.GetFileNameWithoutExtension(path)
+                                .Replace("_", "")
+                                .Replace("-", "")
+                                .Replace(" ", "")
+                                .ToUpper()
+                                .IndexOf(df.ToUpper(), StringComparison.Ordinal) != -1)
+                        {
+                            isDefault = true;
+                            break;
+                        }
+
+                    _facialList[path] = isDefault;
+                }
+        }
     }
 
     public class EditBlendShapeWindow : EditorWindow
     {
-        class EditorBlendShapeData
-        {
-            public bool IsUse;
-            public string Name;
-            public int Value;
-        }
-
-        class RootBlendShapeData
-        {
-            public List<EditorBlendShapeData> BlendShapeList = new List<EditorBlendShapeData>();
-            public bool IsOpen = false;
-            public SkinnedMeshRenderer Target = null;
-        }
-
-        private List<RootBlendShapeData> _blendShapeData = new List<RootBlendShapeData>();
+        private readonly List<RootBlendShapeData> _blendShapeData = new();
+        private FacialData _facialList;
 
         private Vector2 _scrollPosition = Vector2.zero;
-        private FacialData _facialList;
+
+        private void OnGUI()
+        {
+            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
+
+            foreach (var blendShape in _blendShapeData)
+            {
+                blendShape.IsOpen = EditorGUILayout.Foldout(blendShape.IsOpen, blendShape.Target.name);
+                if (blendShape.IsOpen)
+                {
+                    GUILayout.BeginVertical("box");
+                    EditorGUILayout.ObjectField("ターゲット", blendShape.Target, typeof(SkinnedMeshRenderer), true);
+
+
+                    foreach (var blendShapeData in blendShape.BlendShapeList)
+                    {
+                        GUILayout.BeginHorizontal("box");
+
+                        var b = blendShapeData.IsUse;
+                        b = GUILayout.Toggle(b, "");
+
+                        var sliderValue = 0;
+                        if (b) sliderValue = blendShapeData.Value;
+
+                        EditorGUI.BeginDisabledGroup(!b);
+
+                        sliderValue = EditorGUILayout.IntSlider(blendShapeData.Name, sliderValue, 0, 100);
+
+                        EditorGUI.EndDisabledGroup();
+
+                        GUILayout.EndHorizontal();
+
+                        // 値の更新
+                        blendShapeData.IsUse = b;
+                        blendShapeData.Value = sliderValue;
+
+                        // FaceDataへ反映
+                        if (b)
+                        {
+                            var faceDataTarget = _facialList.BlendShapeData.Find(x =>
+                                x.Target == blendShape.Target && x.Name == blendShapeData.Name);
+                            if (faceDataTarget == null)
+                                _facialList.BlendShapeData.Add(new BlendShapeData
+                                {
+                                    Target = blendShape.Target,
+                                    Name = blendShapeData.Name,
+                                    Value = blendShapeData.Value
+                                });
+                            else
+                                faceDataTarget.Value = blendShapeData.Value;
+                        }
+                        else
+                        {
+                            // 一致するものを削除
+                            _facialList.BlendShapeData.RemoveAll(x =>
+                                x.Target == blendShape.Target && x.Name == blendShapeData.Name);
+                        }
+                    }
+
+                    GUILayout.EndVertical();
+                }
+            }
+
+            EditorGUILayout.EndScrollView();
+        }
 
         public static void Show(FacialLockGeneratorEditor editor, GameObject target, FacialData facialList)
         {
@@ -1093,18 +1106,16 @@ namespace kakunvr.FacialLockGenerator.Scripts
             {
                 var blendShapeData = new List<EditorBlendShapeData>();
                 if (meshRenderer.sharedMesh == null) continue;
-                
-                for (int i = 0; i < meshRenderer.sharedMesh.blendShapeCount; i++)
-                {
-                    blendShapeData.Add(new EditorBlendShapeData()
+
+                for (var i = 0; i < meshRenderer.sharedMesh.blendShapeCount; i++)
+                    blendShapeData.Add(new EditorBlendShapeData
                     {
                         IsUse = false,
                         Name = meshRenderer.sharedMesh.GetBlendShapeName(i),
                         Value = 0
                     });
-                }
 
-                _blendShapeData.Add(new RootBlendShapeData()
+                _blendShapeData.Add(new RootBlendShapeData
                 {
                     Target = meshRenderer,
                     BlendShapeList = blendShapeData,
@@ -1128,76 +1139,18 @@ namespace kakunvr.FacialLockGenerator.Scripts
             }
         }
 
-        private void OnGUI()
+        private class EditorBlendShapeData
         {
-            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
+            public bool IsUse;
+            public string Name;
+            public int Value;
+        }
 
-            foreach (var blendShape in _blendShapeData)
-            {
-                blendShape.IsOpen = EditorGUILayout.Foldout(blendShape.IsOpen, blendShape.Target.name);
-                if (blendShape.IsOpen)
-                {
-                    GUILayout.BeginVertical("box");
-                    EditorGUILayout.ObjectField("ターゲット", blendShape.Target, typeof(SkinnedMeshRenderer), true);
-
-
-                    foreach (var blendShapeData in blendShape.BlendShapeList)
-                    {
-                        GUILayout.BeginHorizontal("box");
-
-                        bool b = blendShapeData.IsUse;
-                        b = GUILayout.Toggle(b, "");
-
-                        int sliderValue = 0;
-                        if (b)
-                        {
-                            sliderValue = blendShapeData.Value;
-                        }
-
-                        EditorGUI.BeginDisabledGroup(!b);
-
-                        sliderValue = EditorGUILayout.IntSlider(blendShapeData.Name, sliderValue, 0, 100);
-
-                        EditorGUI.EndDisabledGroup();
-
-                        GUILayout.EndHorizontal();
-
-                        // 値の更新
-                        blendShapeData.IsUse = b;
-                        blendShapeData.Value = sliderValue;
-
-                        // FaceDataへ反映
-                        if (b)
-                        {
-                            var faceDataTarget = _facialList.BlendShapeData.Find(x =>
-                                x.Target == blendShape.Target && x.Name == blendShapeData.Name);
-                            if (faceDataTarget == null)
-                            {
-                                _facialList.BlendShapeData.Add(new BlendShapeData()
-                                {
-                                    Target = blendShape.Target,
-                                    Name = blendShapeData.Name,
-                                    Value = blendShapeData.Value
-                                });
-                            }
-                            else
-                            {
-                                faceDataTarget.Value = blendShapeData.Value;
-                            }
-                        }
-                        else
-                        {
-                            // 一致するものを削除
-                            _facialList.BlendShapeData.RemoveAll(x =>
-                                x.Target == blendShape.Target && x.Name == blendShapeData.Name);
-                        }
-                    }
-
-                    GUILayout.EndVertical();
-                }
-            }
-
-            EditorGUILayout.EndScrollView();
+        private class RootBlendShapeData
+        {
+            public List<EditorBlendShapeData> BlendShapeList = new();
+            public bool IsOpen;
+            public SkinnedMeshRenderer Target;
         }
     }
 }
