@@ -23,9 +23,12 @@ jobs:
           sed -i -e "s/\"version\": \".*\"/\"version\": \"$VERSION\"/g" Packages/com.kakunvr.facial-lock-generator/package.json
           sed -i -e "s/CurrentVersion: .*/CurrentVersion: $VERSION/g" Packages/com.kakunvr.facial-lock-generator/VersionData.asset
           mkdir output
-
+          
+      - name: Install mono
+        run: sudo apt-get update && sudo apt-get install -y mono-runtime
+    
       - name: CreatePackage
-        run: ./.github/UnityPacker.exe Packages/com.kakunvr.facial-lock-generator ExportedPackage
+        run: mono ./.github/UnityPacker.exe Packages/com.kakunvr.facial-lock-generator ExportedPackage
 
       # Booth配布用のzipを作成する
       - name: Create Booth Package
