@@ -1,10 +1,7 @@
 {
   "dependencies": {
     "com.vrchat.avatars": {
-      "version": "3.2.1"
-    },
-    "com.vrchat.core.vpm-resolver": {
-      "version": "0.1.20"
+      "version": "3.10.6"
     },
     "vrchat.blackstartx.gesture-manager": {
       "version": "3.8.4"
@@ -17,38 +14,36 @@
     },
     "jp.torisoup.versionchecker": {
       "version": "1.0.1"
+    },
+    "com.vrchat.base": {
+      "version": "3.10.6"
     }
   },
   "locked": {
     "com.vrchat.avatars": {
-      "version": "3.2.3",
+      "version": "3.10.6",
       "dependencies": {
-        "com.vrchat.base": "3.2.3"
+        "com.vrchat.base": "3.10.6"
       }
     },
     "com.vrchat.base": {
-      "version": "3.2.3",
-      "dependencies": {}
-    },
-    "com.vrchat.core.vpm-resolver": {
-      "version": "0.1.20",
+      "version": "3.10.6",
       "dependencies": {}
     },
     "vrchat.blackstartx.gesture-manager": {
-      "version": "3.8.4",
+      "version": "3.9.9",
       "dependencies": {
-        "com.vrchat.avatars": "3.2.x"
+        "com.vrchat.avatars": ">=3.10.4 <3.11.X"
       }
     },
     "nadena.dev.modular-avatar": {
-      "version": "1.8.4",
+      "version": "1.19.3",
       "dependencies": {
-        "com.vrchat.avatars": ">=3.2.0",
-        "nadena.dev.ndmf": ">=1.2.5 <2.0.0-a"
+        "nadena.dev.ndmf": ">=1.15.0-beta.1 <2.0.0-a"
       }
     },
     "jp.lilxyzw.liltoon": {
-      "version": "1.5.0",
+      "version": "2.4.1",
       "dependencies": {}
     },
     "jp.torisoup.versionchecker": {
@@ -56,7 +51,7 @@
       "dependencies": {}
     },
     "nadena.dev.ndmf": {
-      "version": "1.2.5",
+      "version": "1.15.1",
       "dependencies": {}
     }
   }
